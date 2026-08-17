@@ -6,6 +6,7 @@ Subcomandos:
   set <tema>                    Cambia el tema activo (lo crea si no existe)
   hashtags <tema> <h1> [h2...]  Define los hashtags de un tema
   authors <tema> <@handle...>   Define los perfiles de creador (valida que existan)
+  discover [tema]               Llena el pool con vídeos reales de sus tags/perfiles
   add <tema> <url> [url...]     Añade vídeos al pool (valida con oembed)
   remove <tema> <url> [url...]  Quita vídeos del pool
   prune [tema]                  Elimina del pool los vídeos ya caídos
@@ -90,13 +91,18 @@ def cmd_set(cfg: dict, args: list[str]) -> None:
     if not args:
         die("uso: set <tema>")
     topic = " ".join(args).strip()
-    ensure_topic(cfg, topic)
+    entry = ensure_topic(cfg, topic)
     cfg["topic"] = topic
     lib.save_config(cfg)
-    entry = lib.topic_entry(cfg, topic)
     out(f"OK tema activo = «{topic}»")
     out(f"   enlaza: {describe_entry(entry)}")
-    out(f"   pool: {len(entry.get('videos') or [])} vídeo(s)")
+
+    # Un tema con el pool vacío enlazaría el feed en vez de un vídeo: se llena ya.
+    if not entry.get("videos"):
+        out()
+        cmd_discover(cfg, [topic])
+    else:
+        out(f"   pool: {len(entry['videos'])} vídeo(s)")
 
 
 def cmd_hashtags(cfg: dict, args: list[str]) -> None:
@@ -104,17 +110,94 @@ def cmd_hashtags(cfg: dict, args: list[str]) -> None:
         die("uso: hashtags <tema> <hashtag> [hashtag...]")
     topic, tags = args[0], args[1:]
     entry = ensure_topic(cfg, topic)
-    clean, seen = [], set()
+
+    clean, seen, dead = [], set(), []
     for tag in tags:
         slug = lib.slugify(tag.lstrip("#"))
-        if slug and slug not in seen:
-            seen.add(slug)
-            clean.append(slug)
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        # Un hashtag sin contenido embeddable no sirve: ni vídeos ni feed útil.
+        found = lib.discover_tag(slug)
+        if found is None:
+            out(f"  ✗ #{slug}: no existe en TikTok, descartado")
+            dead.append(slug)
+            continue
+        out(f"  ✓ #{slug} ({len(found)} vídeos disponibles)")
+        clean.append(slug)
+
     if not clean:
-        die("ningún hashtag válido (solo letras, números y _)")
+        die(f"ningún hashtag utilizable ({len(dead)} descartado(s)); no se toca la config")
     entry["hashtags"] = clean
     lib.save_config(cfg)
-    out(f"OK hashtags de «{topic}» = {', '.join('#' + t for t in clean)}")
+    out()
+    out(f"OK hashtags de «{topic}» = {', '.join('#' + t for t in clean)}"
+        f"{f'  ({len(dead)} descartado(s))' if dead else ''}")
+    cmd_discover(cfg, [topic])
+
+
+def merge_videos(entry: dict, found: list[dict], cap: int) -> int:
+    """Añade al pool lo que no estuviera ya. Devuelve cuántos entraron."""
+    pool = entry["videos"]
+    seen = {lib.normalize_url(str(v.get("url"))) for v in pool if isinstance(v, dict)}
+    added = 0
+    for video in found:
+        url = lib.normalize_url(str(video.get("url") or ""))
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        pool.append(video)
+        added += 1
+    if cap > 0 and len(pool) > cap:
+        # Al recortar se sacrifican los más antiguos: la cola es la más fresca.
+        del pool[: len(pool) - cap]
+    return added
+
+
+def cmd_discover(cfg: dict, args: list[str]) -> None:
+    topics = [args[0]] if args else [lib.active_topic(cfg)]
+    if not topics or not topics[0]:
+        die("uso: discover [tema]")
+
+    try:
+        cap = int(cfg.get("pool_cap", 200))
+    except Exception:
+        cap = 200
+
+    total_added = 0
+    for topic in topics:
+        entry = ensure_topic(cfg, topic)
+        dead_tags = []
+
+        for author in lib.author_items(entry):
+            found = lib.discover_author(author["handle"])
+            if found is None:
+                out(f"  ! @{author['handle']}: no se pudo leer (cuenta caída o bloqueada)")
+                continue
+            added = merge_videos(entry, found, cap)
+            total_added += added
+            out(f"  @{author['handle']:<20} {len(found):>3} vistos, +{added} nuevos")
+
+        for raw in list(entry.get("hashtags") or []):
+            tag = lib.slugify(raw)
+            if not tag:
+                continue
+            found = lib.discover_tag(tag)
+            if found is None:
+                out(f"  ✗ #{tag}: no existe en TikTok (se elimina del tema)")
+                dead_tags.append(raw)
+                continue
+            added = merge_videos(entry, found, cap)
+            total_added += added
+            out(f"  #{tag:<20} {len(found):>3} vistos, +{added} nuevos")
+
+        if dead_tags:
+            entry["hashtags"] = [h for h in entry["hashtags"] if h not in dead_tags]
+        out(f"  → pool «{topic}»: {len(entry['videos'])} vídeo(s)")
+
+    lib.save_config(cfg)
+    out()
+    out(f"OK descubrimiento: +{total_added} vídeo(s) nuevos")
 
 
 def cmd_authors(cfg: dict, args: list[str]) -> None:
@@ -142,6 +225,8 @@ def cmd_authors(cfg: dict, args: list[str]) -> None:
     out()
     out(f"OK perfiles de «{topic}» = {', '.join('@' + a['handle'] for a in resolved)}"
         f"{f'  ({failed} descartado(s))' if failed else ''}")
+    out()
+    cmd_discover(cfg, [topic])
 
 
 def cmd_add(cfg: dict, args: list[str]) -> None:
@@ -270,7 +355,7 @@ def cmd_preview(cfg: dict, args: list[str]) -> None:
 
 COMMANDS = {
     "show": cmd_show, "set": cmd_set, "hashtags": cmd_hashtags, "add": cmd_add,
-    "authors": cmd_authors,
+    "authors": cmd_authors, "discover": cmd_discover,
     "remove": cmd_remove, "prune": cmd_prune, "mode": cmd_mode, "prefix": cmd_prefix,
     "on": cmd_on, "off": cmd_off, "list": cmd_list, "preview": cmd_preview,
 }

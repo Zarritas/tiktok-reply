@@ -51,18 +51,20 @@ Si la petición es ambigua, ejecuta `show` primero y pregunta con lo que veas.
 
 ## Poblar el pool de vídeos concretos
 
-TikTok no tiene búsqueda programática (el SSR va con captcha y los buscadores
-bloquean el scraping), así que las URLs se descubren aquí, con tus herramientas:
+**Empieza siempre por `tiktok_cli.py discover <tema>`.** Saca los vídeos actuales de
+los hashtags y perfiles del tema leyendo el reproductor incrustable de TikTok, así que
+no necesitas buscar nada tú: una sola orden trae ~9 vídeos por hashtag con su autor y
+descripción reales, y de paso elimina del tema los hashtags que TikTok no sirve.
 
-1. Busca con **WebSearch** consultas como `site:tiktok.com <tema>`, `tiktok <tema> viral`
-   o `"tiktok.com/@" <tema>`. Lanza 2-3 búsquedas con ángulos distintos.
-2. Recoge las URLs con la forma `https://www.tiktok.com/@usuario/video/<id>`.
-   Descarta feeds (`/tag/`, `/search`), perfiles sin `/video/` y agregadores.
-3. Pásalas todas de golpe: `tiktok_cli.py add <tema> <url1> <url2> …`
-   El CLI valida cada una contra el oembed oficial de TikTok y guarda el título y
-   el autor reales; lo que esté borrado o sea privado se descarta solo.
-4. Informa de cuántas entraron y cuántas se descartaron. Si entraron 0, dilo
-   claramente y recuerda que en modo `hybrid` el hook sigue enlazando el hashtag.
+`discover` ya se ejecuta solo al hacer `set`, `hashtags` y `authors`, así que en la
+mayoría de casos no hay que llamarlo a mano. Úsalo directamente para **reponer** un
+tema con vídeos nuevos (la tanda que devuelve el embed rota con el tiempo).
+
+Solo si `discover` trae poco o nada para un tema, complementa con **WebSearch**
+(`site:tiktok.com <tema>`, `tiktok <tema> viral`), recoge URLs con la forma
+`https://www.tiktok.com/@usuario/video/<id>` — descartando feeds, perfiles y
+agregadores — y pásalas de golpe a `tiktok_cli.py add <tema> <url1> <url2> …`, que las
+valida una a una contra el oembed oficial.
 
 **No inventes URLs de TikTok jamás**: un ID inventado da un enlace roto. Solo añade
 URLs que hayas visto en resultados de búsqueda reales — y si el `add` las descarta,

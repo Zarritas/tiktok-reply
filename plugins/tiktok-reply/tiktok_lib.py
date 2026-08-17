@@ -24,8 +24,19 @@ STATE_PATH = os.path.expanduser(
 )
 
 OEMBED = "https://www.tiktok.com/oembed?url="
+EMBED_TAG = "https://www.tiktok.com/embed/tag/{}"
+EMBED_USER = "https://www.tiktok.com/embed/@{}"
 HTTP_TIMEOUT = 8
+EMBED_TIMEOUT = 20
 TITLE_MAX = 90
+
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/121.0 Safari/537.36"
+    ),
+    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+}
 
 # Config de fábrica. Se escribe a disco en el primer `init`/`set`; el hook la usa
 # en memoria si el fichero todavía no existe.
@@ -35,6 +46,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prefix": "🎬",
     "topic": "gatos",
     "no_repeat": 10,
+    "min_pool": 15,   # por debajo de esto el hook repone en segundo plano
+    "pool_cap": 200,  # tope de vídeos guardados por tema
     "topics": {
         "gatos": {
             "hashtags": ["gatos", "gatosgraciosos", "catsoftiktok", "gatitos"],
@@ -240,6 +253,15 @@ def pick_link(cfg: dict[str, Any], state: dict[str, Any]) -> tuple[str, str] | N
             title = clean_title(chosen.get("title") or "TikTok")
             author = str(chosen.get("author") or "").strip()
             nickname = str(chosen.get("nickname") or "").strip()
+            if not nickname and author:
+                # El embed no trae el nombre público, pero puede estar cacheado en
+                # los perfiles del tema: se reutiliza para no mostrar solo el handle.
+                handle = author.lstrip("@").lower()
+                nickname = next(
+                    (a["nickname"] for a in author_items(entry)
+                     if a["handle"].lower() == handle and a["nickname"]),
+                    "",
+                )
             if is_tags_only(title):
                 # Sin caption real: el nombre del autor informa más que los tags.
                 label = f"{nickname} ({author})" if nickname and author else (author or title)
@@ -327,6 +349,81 @@ def resolve_video(url: str) -> dict[str, Any] | None:
         "author": f"@{author}" if author else "",
         "nickname": re.sub(r"\s+", " ", str(data.get("author_name") or "")).strip(),
     }
+
+
+# ------------------------------------------------------------------- descubrir
+#
+# El reproductor incrustable (`/embed/tag/<tag>` y `/embed/@handle`) sirve una
+# lista de vídeos reales en su estado de rehidratación, sin firma ni captcha —
+# al contrario que `/tag/`, `/search` y `/discover/`, que no traen ni un vídeo.
+# Es la única vía de descubrimiento programático que funciona, y devuelve entre 6
+# y 13 vídeos por petición. No pagina: `page`, `cursor` y `offset` se ignoran.
+
+
+def _embed_videos(url: str) -> list[dict[str, Any]] | None:
+    """Extrae los vídeos de una página de embed.
+
+    None = la página no existe (404: hashtag inexistente o cuenta caída).
+    [] = existe pero sin vídeos utilizables.
+    """
+    try:
+        req = urllib.request.Request(url, headers=BROWSER_HEADERS)
+        with urllib.request.urlopen(req, timeout=EMBED_TIMEOUT) as resp:
+            html = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return None if exc.code in (404, 400) else []
+    except Exception:
+        return []
+
+    match = re.search(
+        r'id="__FRONTITY_CONNECT_STATE__"[^>]*>(.*?)</script>', html, re.S
+    )
+    if not match:
+        return []
+    try:
+        source = (json.loads(match.group(1)).get("source") or {}).get("data") or {}
+    except Exception:
+        return []
+
+    videos: list[dict[str, Any]] = []
+    for page in source.values():
+        if not isinstance(page, dict):
+            continue
+        for item in page.get("videoList") or []:
+            if not isinstance(item, dict) or item.get("privateItem"):
+                continue
+            handle = normalize_handle(item.get("authorUniqueId") or "")
+            video_id = str(item.get("id") or "").strip()
+            if not handle or not video_id.isdigit():
+                continue
+            try:
+                plays = int(item.get("playCount") or 0)
+            except Exception:
+                plays = 0
+            videos.append({
+                "url": f"https://www.tiktok.com/@{handle}/video/{video_id}",
+                "title": clean_title(item.get("desc") or "TikTok"),
+                "author": f"@{handle}",
+                "nickname": "",
+                "plays": plays,
+            })
+    return videos
+
+
+def discover_tag(tag: str) -> list[dict[str, Any]] | None:
+    """Vídeos actuales de un hashtag. None si el hashtag no existe en TikTok."""
+    tag = slugify(tag)
+    if not tag:
+        return None
+    return _embed_videos(EMBED_TAG.format(urllib.parse.quote(tag)))
+
+
+def discover_author(handle: str) -> list[dict[str, Any]] | None:
+    """Vídeos actuales de una cuenta. None si la cuenta no existe."""
+    handle = normalize_handle(handle)
+    if not handle:
+        return None
+    return _embed_videos(EMBED_USER.format(urllib.parse.quote(handle)))
 
 
 def resolve_author(handle: str) -> dict[str, str] | None:
