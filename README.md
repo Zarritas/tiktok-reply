@@ -25,6 +25,7 @@ Requiere Python 3 (solo stdlib, sin dependencias). Para desinstalar:
 /tiktok-topic                        # estado actual + muestra del mensaje
 /tiktok-topic gatos                  # cambia el tema activo (lo crea si no existe)
 /tiktok-topic hashtags gatos gatos gatitos catsoftiktok
+/tiktok-topic @maroi700               # sigue a un creador concreto
 /tiktok-topic buscar programacion    # busca vídeos concretos y llena el pool
 /tiktok-topic modo feed              # hybrid | pool | feed
 /tiktok-topic off                    # silenciar sin perder la config
@@ -45,7 +46,24 @@ TIKTOK_TOPIC=cocina claude
 |------|-----------|
 | `hybrid` (por defecto) | Un vídeo concreto del pool del tema; si ese tema no tiene pool, el feed del hashtag. Nunca se queda sin nada que enlazar. |
 | `pool` | Solo vídeos concretos curados. Si el pool está vacío, el hook no dice nada. |
-| `feed` | Solo el feed del hashtag (`tiktok.com/tag/<hashtag>`). Cero curación, contenido siempre fresco. |
+| `feed` | Solo feeds: perfiles de creador (`tiktok.com/@handle`) y hashtags (`tiktok.com/tag/<hashtag>`), en la misma rotación. Cero curación, contenido siempre fresco. |
+
+## Seguir a un creador
+
+Un tema puede apuntar a cuentas concretas, no solo a hashtags:
+
+```
+/tiktok-topic @maroi700
+```
+
+`authors <tema> @handle` verifica contra TikTok que la cuenta existe antes de
+guardarla y cachea su nombre público, así que un typo se caza en el momento en vez
+de acabar en un enlace roto. Perfiles y hashtags comparten la misma rotación en modo
+`feed`.
+
+Esto funciona porque el HTML del perfil **sí** trae `webapp.user-detail` en su bloque
+de rehidratación — al contrario que el de `/tag/`, que no incluye ni un vídeo. Es la
+única cosa que TikTok deja leer sin firmar peticiones, y da para validar handles.
 
 ### Por qué existe el pool
 
@@ -74,11 +92,13 @@ a Claude.
   "topics": {
     "gatos": {
       "hashtags": ["gatos", "gatitos", "catsoftiktok"],
+      "authors": [{ "handle": "usuario", "nickname": "Nombre público" }],
       "videos": [
         {
           "url": "https://www.tiktok.com/@usuario/video/7311…",
           "title": "Título real vía oembed",
-          "author": "@usuario"
+          "author": "@usuario",
+          "nickname": "Nombre público"
         }
       ]
     }
@@ -106,6 +126,7 @@ que puedes usar a mano:
 tiktok_cli.py show
 tiktok_cli.py set humor
 tiktok_cli.py hashtags humor humorespanol comedia parati
+tiktok_cli.py authors humor @handle [@handle...]   # valida el perfil
 tiktok_cli.py add humor <url> [url...]     # valida con oembed
 tiktok_cli.py remove humor <url>
 tiktok_cli.py prune [tema]                 # borra los vídeos ya caídos
@@ -117,8 +138,12 @@ tiktok_cli.py mode hybrid | prefix 🎥 | on | off | list | preview 5
 - **El hook nunca hace red** y siempre sale con código 0: pase lo que pase (config
   corrupta, disco lleno, stdin vacío) no interrumpe a Claude.
 - **Solo stdlib de Python 3**, sin dependencias que instalar ni actualizar.
-- **`add` no se fía de nadie**: toda URL pasa por el `oembed` oficial, así que un ID
-  inventado o un vídeo borrado se descarta en el momento y jamás llega al chat.
+- **`add` y `authors` no se fían de nadie**: toda URL pasa por el `oembed` oficial y
+  todo handle por el perfil real, así que un ID inventado, un vídeo borrado o un typo
+  en el handle se descartan en el momento y jamás llegan al chat.
+- **Cuando el vídeo no tiene caption** (solo `#fy #viral #foryou…`, muy común), la
+  etiqueta del enlace pasa a ser el nombre del autor: un enlace que dice
+  «Maroi (@maroi700)» informa más que uno que repite doce hashtags genéricos.
 
 ## Licencia
 

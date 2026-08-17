@@ -1,6 +1,6 @@
 ---
 description: Configura la temática del TikTok que se enlaza al final de cada respuesta
-argument-hint: [ver | <tema> | hashtags <tema> <h1> <h2> | buscar <tema> | modo <hybrid|pool|feed> | on | off]
+argument-hint: [ver | <tema> | @creador | hashtags <tema> <h1> <h2> | buscar <tema> | modo <hybrid|pool|feed> | on | off]
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/tiktok_cli.py:*), WebSearch, WebFetch
 ---
 
@@ -25,6 +25,18 @@ Un nombre de tema (`gatos`, `humor negro`, `bateria`, …)
 
 `hashtags <tema> <h1> <h2> …`
 : Ejecuta `tiktok_cli.py hashtags <tema> <h1> <h2> …` tal cual.
+
+Un creador (`@maroi700`, «los vídeos de tal cuenta»)
+: Crea o reutiliza un tema para esa cuenta y ejecuta
+  `tiktok_cli.py authors <tema> @handle`, que verifica contra TikTok que la cuenta
+  existe y cachea su nombre público. Si el handle no se valida, **no lo fuerces**:
+  es un typo o la cuenta no existe — dilo y pide el handle correcto.
+  Después ofrece llenar el pool con vídeos suyos (`buscar`), que es lo que
+  convierte el enlace en un vídeo concreto en lugar del perfil.
+
+Si el nombre que da el usuario no es una temática reconocible y podría ser una
+cuenta o un typo, pregunta antes de configurarlo: en modo `feed` un hashtag
+inexistente lleva a una parrilla vacía.
 
 `buscar <tema>` / «rellena el pool» / «quiero vídeos concretos»
 : Puebla el pool de vídeos concretos de ese tema — ver el procedimiento abajo.

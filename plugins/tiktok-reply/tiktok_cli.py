@@ -5,6 +5,7 @@ Subcomandos:
   show                          Estado actual (tema, modo, pools, muestra en vivo)
   set <tema>                    Cambia el tema activo (lo crea si no existe)
   hashtags <tema> <h1> [h2...]  Define los hashtags de un tema
+  authors <tema> <@handle...>   Define los perfiles de creador (valida que existan)
   add <tema> <url> [url...]     Añade vídeos al pool (valida con oembed)
   remove <tema> <url> [url...]  Quita vídeos del pool
   prune [tema]                  Elimina del pool los vídeos ya caídos
@@ -44,7 +45,15 @@ def ensure_topic(cfg: dict, topic: str) -> dict:
         topics[topic] = entry
     entry.setdefault("hashtags", [])
     entry.setdefault("videos", [])
+    entry.setdefault("authors", [])
     return entry
+
+
+def describe_entry(entry: dict) -> str:
+    """Resumen de una línea de lo que un tema puede enlazar."""
+    parts = [f"@{a['handle']}" for a in lib.author_items(entry)]
+    parts += ["#" + lib.slugify(h) for h in (entry.get("hashtags") or []) if lib.slugify(h)]
+    return ", ".join(parts) or "(nada)"
 
 
 # ------------------------------------------------------------------ subcomandos
@@ -63,14 +72,15 @@ def cmd_show(cfg: dict, _args: list[str]) -> None:
     out(f"modo        : {cfg.get('mode', 'hybrid')}")
     out(f"prefijo     : {cfg.get('prefix', '🎬')}")
     out(f"no_repeat   : {cfg.get('no_repeat', 10)}")
+    authors = lib.author_items(entry)
+    out(f"perfiles    : {', '.join('@' + a['handle'] for a in authors) or '(ninguno)'}")
     out(f"hashtags    : {', '.join('#' + lib.slugify(h) for h in entry.get('hashtags') or []) or '(ninguno)'}")
     out(f"pool        : {len(entry.get('videos') or [])} vídeo(s) curados para «{topic}»")
     out()
     out("temas configurados:")
     for name, data in sorted((cfg.get("topics") or {}).items()):
         mark = "→" if name == topic else " "
-        tags = ", ".join("#" + lib.slugify(h) for h in (data.get("hashtags") or [])[:4])
-        out(f"  {mark} {name:<16} {len(data.get('videos') or []):>3} vídeos   {tags}")
+        out(f"  {mark} {name:<16} {len(data.get('videos') or []):>3} vídeos   {describe_entry(data)}")
     out()
     sample = lib.pick_link(cfg, lib.load_state())
     out(f"muestra     : {cfg.get('prefix', '🎬')} {sample[0] if sample else '(nada que enlazar)'}")
@@ -85,7 +95,7 @@ def cmd_set(cfg: dict, args: list[str]) -> None:
     lib.save_config(cfg)
     entry = lib.topic_entry(cfg, topic)
     out(f"OK tema activo = «{topic}»")
-    out(f"   hashtags: {', '.join('#' + lib.slugify(h) for h in entry.get('hashtags') or []) or '(ninguno)'}")
+    out(f"   enlaza: {describe_entry(entry)}")
     out(f"   pool: {len(entry.get('videos') or [])} vídeo(s)")
 
 
@@ -105,6 +115,33 @@ def cmd_hashtags(cfg: dict, args: list[str]) -> None:
     entry["hashtags"] = clean
     lib.save_config(cfg)
     out(f"OK hashtags de «{topic}» = {', '.join('#' + t for t in clean)}")
+
+
+def cmd_authors(cfg: dict, args: list[str]) -> None:
+    if len(args) < 2:
+        die("uso: authors <tema> <@handle> [@handle...]")
+    topic, handles = args[0], args[1:]
+    entry = ensure_topic(cfg, topic)
+
+    resolved, failed = [], 0
+    for raw in handles:
+        info = lib.resolve_author(raw)
+        if info is None:
+            out(f"  ✗ no existe o no se pudo verificar: {raw}")
+            failed += 1
+            continue
+        if any(a["handle"] == info["handle"] for a in resolved):
+            continue
+        resolved.append(info)
+        out(f"  ✓ @{info['handle']}" + (f" — {info['nickname']}" if info["nickname"] else ""))
+
+    if not resolved:
+        die(f"ningún perfil válido ({failed} descartado(s)); no se toca la config")
+    entry["authors"] = resolved
+    lib.save_config(cfg)
+    out()
+    out(f"OK perfiles de «{topic}» = {', '.join('@' + a['handle'] for a in resolved)}"
+        f"{f'  ({failed} descartado(s))' if failed else ''}")
 
 
 def cmd_add(cfg: dict, args: list[str]) -> None:
@@ -211,8 +248,7 @@ def cmd_list(cfg: dict, _args: list[str]) -> None:
     active = lib.active_topic(cfg)
     for name, data in sorted((cfg.get("topics") or {}).items()):
         mark = "→" if name == active else " "
-        tags = ", ".join("#" + lib.slugify(h) for h in (data.get("hashtags") or []))
-        out(f"{mark} {name:<16} {len(data.get('videos') or []):>3} vídeos   {tags}")
+        out(f"{mark} {name:<16} {len(data.get('videos') or []):>3} vídeos   {describe_entry(data)}")
 
 
 def cmd_preview(cfg: dict, args: list[str]) -> None:
@@ -234,6 +270,7 @@ def cmd_preview(cfg: dict, args: list[str]) -> None:
 
 COMMANDS = {
     "show": cmd_show, "set": cmd_set, "hashtags": cmd_hashtags, "add": cmd_add,
+    "authors": cmd_authors,
     "remove": cmd_remove, "prune": cmd_prune, "mode": cmd_mode, "prefix": cmd_prefix,
     "on": cmd_on, "off": cmd_off, "list": cmd_list, "preview": cmd_preview,
 }
