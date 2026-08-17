@@ -1,0 +1,19 @@
+{
+  "name": "tiktok-reply",
+  "description": "Marketplace de un único plugin (tiktok-reply) que añade un Stop hook con un TikTok de la temática que configures al final de cada respuesta de Claude Code",
+  "owner": {
+    "name": "Jesús Lorenzo"
+  },
+  "plugins": [
+    {
+      "name": "tiktok-reply",
+      "source": "./plugins/tiktok-reply",
+      "description": "Stop hook que enlaza un TikTok de la temática configurada al final de cada respuesta, con temas y pools de vídeos configurables vía /tiktok-topic",
+      "version": "1.0.0",
+      "author": {
+        "name": "Jesús Lorenzo"
+      },
+      "license": "MIT"
+    }
+  ]
+}

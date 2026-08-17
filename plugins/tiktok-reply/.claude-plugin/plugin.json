@@ -1,0 +1,9 @@
+{
+  "name": "tiktok-reply",
+  "description": "Stop hook que enlaza un TikTok de la temática configurada al final de cada respuesta, con temas y pools de vídeos configurables vía /tiktok-topic",
+  "version": "1.0.0",
+  "author": {
+    "name": "Jesús Lorenzo"
+  },
+  "license": "MIT"
+}
